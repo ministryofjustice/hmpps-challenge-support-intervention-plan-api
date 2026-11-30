@@ -11,6 +11,7 @@ plugins {
 ext["jackson-bom.version"] = "3.2.4"
 ext["jackson-2-bom.version"] = "2.22.4"
 ext["httpcore5.version"] = "5.4.3"
+ext["postgresql.version"] = "42.7.15"
 // The plugin aligns OpenTelemetry with the Application Insights agent. Use the patched BOM for CVE-2026-118259.
 ext["opentelemetry.version"] = "1.68.0"
 
