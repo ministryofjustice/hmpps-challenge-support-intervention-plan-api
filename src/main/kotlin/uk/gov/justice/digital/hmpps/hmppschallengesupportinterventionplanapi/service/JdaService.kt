@@ -31,8 +31,10 @@ class JdaService(
 
   private companion object {
     private const val CASE_NOTES_QUEUED_METRIC = "CaseNotesQueued"
+    private const val INVESTIGATIONS_PROCESSED_METRIC = "InvestigationsProcessed"
     private const val SUBMISSION_TYPE_DIMENSION = "submissionType"
     private const val PRISON_CODE_DIMENSION = "prisonCode"
+    private const val INVESTIGATION_ID_DIMENSION = "investigationId"
     private val log: Logger = LoggerFactory.getLogger(this::class.java)
   }
 
@@ -61,6 +63,7 @@ class JdaService(
           caseNotes.toJdaRequest(correlationId, promptKey, promptVersion),
         )
         trackCaseNotesQueuedMetric(prisonCode, caseNoteCount, "initial")
+        trackInvestigationProcessedMetric(prisonCode, correlationId, "initial")
       } catch (e: Exception) {
         log.error("Failed to submit case notes for JDA analysis for investigationId={}", correlationId, e)
         throw e
@@ -112,6 +115,7 @@ class JdaService(
     return try {
       val response = jdaClient.submitRequest(request)
       trackCaseNotesQueuedMetric(prisonCode, 1, "reanalysis")
+      trackInvestigationProcessedMetric(prisonCode, investigationId.toString(), "reanalysis")
       response
     } catch (e: Exception) {
       log.error(
@@ -148,6 +152,22 @@ class JdaService(
       mapOf(
         SUBMISSION_TYPE_DIMENSION to submissionType,
         PRISON_CODE_DIMENSION to prisonCode,
+      ),
+    )
+  }
+
+  private fun trackInvestigationProcessedMetric(prisonCode: String, investigationId: String, submissionType: String) {
+    telemetryClient.trackMetric(
+      INVESTIGATIONS_PROCESSED_METRIC,
+      1.0,
+      null,
+      null,
+      null,
+      null,
+      mapOf(
+        SUBMISSION_TYPE_DIMENSION to submissionType,
+        PRISON_CODE_DIMENSION to prisonCode,
+        INVESTIGATION_ID_DIMENSION to investigationId,
       ),
     )
   }

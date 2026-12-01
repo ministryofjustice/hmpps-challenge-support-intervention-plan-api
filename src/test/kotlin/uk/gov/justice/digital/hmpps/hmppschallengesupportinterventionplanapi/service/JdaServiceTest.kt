@@ -118,6 +118,20 @@ class JdaServiceTest {
       ),
     )
 
+    verify(telemetryClient).trackMetric(
+      "InvestigationsProcessed",
+      1.0,
+      null,
+      null,
+      null,
+      null,
+      mapOf(
+        "submissionType" to "initial",
+        "prisonCode" to prisonCode,
+        "investigationId" to correlationId,
+      ),
+    )
+
     verify(jdaClient, never()).submitRequest(any<JdaRequest<List<CaseNoteAnalysisItem>>>())
   }
 
@@ -228,6 +242,19 @@ class JdaServiceTest {
       mapOf(
         "submissionType" to "reanalysis",
         "prisonCode" to prisonCode,
+      ),
+    )
+    verify(telemetryClient).trackMetric(
+      "InvestigationsProcessed",
+      1.0,
+      null,
+      null,
+      null,
+      null,
+      mapOf(
+        "submissionType" to "reanalysis",
+        "prisonCode" to prisonCode,
+        "investigationId" to investigationId.toString(),
       ),
     )
   }
