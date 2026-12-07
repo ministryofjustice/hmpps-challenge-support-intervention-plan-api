@@ -1,5 +1,6 @@
 package uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.client.casenotes
 import com.fasterxml.jackson.annotation.JsonFormat
+import com.microsoft.applicationinsights.TelemetryClient
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -15,8 +16,15 @@ import java.time.LocalDateTime
 import java.util.UUID
 
 @Component
-class CaseNotesClient(@Qualifier("caseNotesWebClient") private val webClient: WebClient) {
-  fun getCaseNotes(offenderIdentifier: String, request: CaseNotesRequest): CaseNotesResponse = try {
+class CaseNotesClient(
+  @Qualifier("caseNotesWebClient") private val webClient: WebClient,
+  private val telemetryClient: TelemetryClient,
+) {
+  fun getCaseNotes(
+    offenderIdentifier: String,
+    request: CaseNotesRequest,
+    correlationId: String? = null,
+  ): CaseNotesResponse = try {
     webClient
       .post()
       .uri("/search/case-notes/{offenderIdentifier}", offenderIdentifier)
@@ -32,10 +40,22 @@ class CaseNotesClient(@Qualifier("caseNotesWebClient") private val webClient: We
       .retryIdempotentRequestOnTransientException()
       .block()!!
   } catch (e: Exception) {
+    telemetryClient.trackEvent(
+      "GetCaseNoteFailed",
+      trackGetCaseNoteFailureDimensions(
+        offenderIdentifier = offenderIdentifier,
+        correlationId = correlationId,
+      ),
+      mapOf(),
+    )
     throw DownstreamServiceException("Get case notes request failed", e)
   }
 
-  fun getCaseNote(personIdentifier: String, caseNoteIdentifier: UUID): CaseNote = try {
+  fun getCaseNote(
+    personIdentifier: String,
+    caseNoteIdentifier: UUID,
+    correlationId: String? = null,
+  ): CaseNote = try {
     webClient
       .get()
       .uri("/case-notes/{personIdentifier}/{caseNoteIdentifier}", personIdentifier, caseNoteIdentifier)
@@ -49,7 +69,28 @@ class CaseNotesClient(@Qualifier("caseNotesWebClient") private val webClient: We
       .retryIdempotentRequestOnTransientException()
       .block()!!
   } catch (e: Exception) {
+    telemetryClient.trackEvent(
+      "GetCaseNoteFailed",
+      trackGetCaseNoteFailureDimensions(
+        personIdentifier = personIdentifier,
+        caseNoteId = caseNoteIdentifier.toString(),
+        correlationId = correlationId,
+      ),
+      mapOf(),
+    )
     throw DownstreamServiceException("Get case note request failed", e)
+  }
+
+  private fun trackGetCaseNoteFailureDimensions(
+    offenderIdentifier: String? = null,
+    personIdentifier: String? = null,
+    caseNoteId: String? = null,
+    correlationId: String? = null,
+  ): Map<String, String> = buildMap {
+    offenderIdentifier?.let { put("offenderIdentifier", it) }
+    personIdentifier?.let { put("personIdentifier", it) }
+    caseNoteId?.let { put("caseNoteId", it) }
+    correlationId?.let { put("correlationId", it) }
   }
 }
 
