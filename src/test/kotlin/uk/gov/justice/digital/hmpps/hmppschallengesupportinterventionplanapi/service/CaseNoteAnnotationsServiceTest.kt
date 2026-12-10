@@ -175,6 +175,35 @@ class CaseNoteAnnotationsServiceTest {
   }
 
   @Test
+  fun `processQueuedCaseNoteAnnotations logs missing identifiers before persisting`(output: CapturedOutput) {
+    stubCsipRecordLookup()
+
+    whenever(jdaService.getCaseNoteAnnotationsFromQueue())
+      .thenReturn(testResponse(missingIdentifiers = listOf("76304207-b018-4812-a3bf-f294a05347e8")))
+      .thenReturn(null)
+
+    service.processQueuedCaseNoteAnnotations()
+
+    assertThat(output.out).contains(
+      "JDA response contained missing identifiers. prisonerNumber=A1234BC, investigationId=f4f7ac6f-1d75-472f-a3a0-f0ee8a33fbbb, " +
+        "correlationId=f4f7ac6f-1d75-472f-a3a0-f0ee8a33fbbb, missingIdentifiers=[76304207-b018-4812-a3bf-f294a05347e8]",
+    )
+  }
+
+  @Test
+  fun `processQueuedCaseNoteAnnotations does not log when no missing identifiers are present`(output: CapturedOutput) {
+    stubCsipRecordLookup()
+
+    whenever(jdaService.getCaseNoteAnnotationsFromQueue())
+      .thenReturn(testResponse())
+      .thenReturn(null)
+
+    service.processQueuedCaseNoteAnnotations()
+
+    assertThat(output.out).doesNotContain("missing identifiers")
+  }
+
+  @Test
   fun `processQueuedCaseNoteAnnotations propagates csip lookup failures`() {
     val response = testResponse()
 
@@ -245,7 +274,32 @@ class CaseNoteAnnotationsServiceTest {
   }
 
   @Test
-  fun `persistSynchronousAnnotations updates existing analysed row for matching investigation and case note even when requestId differs`() {
+  fun `persistSynchronousAnnotations logs missing identifiers before persisting`(output: CapturedOutput) {
+    val requestId = UUID.randomUUID()
+    val prisonerNumber = "A1234BC"
+    val response = testJdaRequestResponse(requestId, correlationId = referralId).copy(
+      missingIdentifiers = listOf("76304207-b018-4812-a3bf-f294a05347e8"),
+    )
+
+    service.persistSynchronousAnnotations(response, prisonerNumber)
+
+    assertThat(output.out).contains(
+      "JDA response contained missing identifiers. prisonerNumber=$prisonerNumber, investigationId=$referralId, " +
+        "correlationId=$referralId, missingIdentifiers=[76304207-b018-4812-a3bf-f294a05347e8]",
+    )
+  }
+
+  @Test
+  fun `persistSynchronousAnnotations does not log when no missing identifiers are present`(output: CapturedOutput) {
+    val response = testJdaRequestResponse()
+
+    service.persistSynchronousAnnotations(response, "A1234BC")
+
+    assertThat(output.out).doesNotContain("missing identifiers")
+  }
+
+  @Test
+  fun `persistSynchronousAnnotations updates existing analysed row and replaces child annotations for matching investigation and case note`() {
     val requestId = UUID.randomUUID()
     val existingRequestId = UUID.randomUUID()
     val caseNoteId = UUID.randomUUID()
@@ -763,6 +817,7 @@ class CaseNoteAnnotationsServiceTest {
 
   private fun testResponse(
     receiptId: String = "receipt-${UUID.randomUUID()}",
+    missingIdentifiers: List<String>? = null,
     responseData: List<JdaDequeueResponseData>? = listOf(
       JdaDequeueResponseData(
         caseNoteId = UUID.fromString("11111111-1111-1111-1111-111111111111"),
@@ -788,6 +843,7 @@ class CaseNoteAnnotationsServiceTest {
     ),
     status = JdaDequeueResponseStatus.SUCCEEDED,
     responseData = responseData,
+    missingIdentifiers = missingIdentifiers,
     metaData = JdaDequeueResponseMetadata(
       requestType = JdaRequestType.ASYNC,
       completedAt = LocalDateTime.now(),

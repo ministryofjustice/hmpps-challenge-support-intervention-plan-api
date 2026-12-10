@@ -15,6 +15,7 @@ data class JdaDequeueResponse(
   val status: JdaDequeueResponseStatus,
   val responseData: List<JdaDequeueResponseData>?,
   val metaData: JdaDequeueResponseMetadata,
+  val missingIdentifiers: List<String>? = null,
 )
 
 data class JdaDequeueResponseData(
