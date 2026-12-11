@@ -90,6 +90,12 @@ class CaseNoteAnnotationsService(
     response: JdaRequestResponse,
     prisonerNumber: String,
   ) {
+    logMissingIdentifiers(
+      missingIdentifiers = response.missingIdentifiers,
+      prisonerNumber = prisonerNumber,
+      investigationId = response.correlationId,
+      correlationId = response.correlationId,
+    )
     try {
       response.responseData.orEmpty().forEach { caseNoteData ->
         persistSnapshot(
@@ -206,6 +212,13 @@ class CaseNoteAnnotationsService(
         val responseData = response.responseData.orEmpty()
         totalResponseDataCount += responseData.size
 
+        logMissingIdentifiers(
+          missingIdentifiers = response.missingIdentifiers,
+          prisonerNumber = prisonerNumber,
+          investigationId = response.correlationId,
+          correlationId = response.correlationId,
+        )
+
         val processedCaseNotesInThisResponse = persistResponseData(
           responseData = responseData,
           requestId = response.requestId,
@@ -254,6 +267,23 @@ class CaseNoteAnnotationsService(
 
   private fun validatePrisonerExists(prisonerNumber: String) {
     personSummaryService.validatePrisoner(prisonerNumber)
+  }
+
+  private fun logMissingIdentifiers(
+    missingIdentifiers: List<String>?,
+    prisonerNumber: String?,
+    investigationId: UUID,
+    correlationId: UUID,
+  ) {
+    if (!missingIdentifiers.isNullOrEmpty()) {
+      log.warn(
+        "JDA response contained missing identifiers. prisonerNumber={}, investigationId={}, correlationId={}, missingIdentifiers={}",
+        prisonerNumber,
+        investigationId,
+        correlationId,
+        missingIdentifiers,
+      )
+    }
   }
 
   private fun acknowledgeMessage(

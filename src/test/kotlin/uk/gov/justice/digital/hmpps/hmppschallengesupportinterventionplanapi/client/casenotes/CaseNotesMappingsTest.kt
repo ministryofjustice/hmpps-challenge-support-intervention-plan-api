@@ -158,6 +158,32 @@ class CaseNotesMappingsTest {
     assertThat(jsonMapper.readTree(jsonVersion3)["prompt"]["version"].asInt()).isEqualTo(3)
   }
 
+  @Test
+  fun `should populate validityIdentifier on jda request`() {
+    val caseNote = testCaseNote()
+    val response = testCaseNotesResponse(caseNote)
+
+    val result = response.toJdaRequest("referral-id", "case-note-analysis", 0)
+
+    assertThat(result.validityIdentifier.keyInInputData).isEqualTo("/case_note_id")
+    assertThat(result.validityIdentifier.keyInOutputData).isEqualTo("/case_note_id")
+  }
+
+  @Test
+  fun `should serialize validityIdentifier on jda request`() {
+    val caseNote = testCaseNote()
+    val response = testCaseNotesResponse(caseNote)
+
+    val result = response.toJdaRequest("referral-id", "case-note-analysis", 0)
+
+    val jsonNode = jsonMapper.readTree(
+      jsonMapper.writeValueAsString(result),
+    )
+
+    assertThat(jsonNode["validityIdentifier"]["keyInInputData"].asText()).isEqualTo("/case_note_id")
+    assertThat(jsonNode["validityIdentifier"]["keyInOutputData"].asText()).isEqualTo("/case_note_id")
+  }
+
   private fun testCaseNotesResponse(
     caseNote: CaseNote = testCaseNote(),
   ) = CaseNotesResponse(

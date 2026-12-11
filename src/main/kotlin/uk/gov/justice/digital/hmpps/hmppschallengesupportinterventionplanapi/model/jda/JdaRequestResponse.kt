@@ -9,4 +9,5 @@ data class JdaRequestResponse(
   val status: JdaRequestStatus,
   val responseData: List<JdaDequeueResponseData>?,
   val metaData: JdaMetadata,
+  val missingIdentifiers: List<String>? = null,
 )

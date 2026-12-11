@@ -105,6 +105,8 @@ class JdaServiceTest {
       .isEqualTo("Prisoner became agitated Amendment text one Amendment text two")
     assertThat(requestCaptor.firstValue.requestData.first().caseNoteId)
       .isEqualTo("f4ee95d0-49a4-46a2-a485-b8f26f089170")
+    assertThat(requestCaptor.firstValue.validityIdentifier.keyInInputData).isEqualTo("/case_note_id")
+    assertThat(requestCaptor.firstValue.validityIdentifier.keyInOutputData).isEqualTo("/case_note_id")
     verify(telemetryClient).trackMetric(
       "CaseNotesQueued",
       1.0,
@@ -230,6 +232,8 @@ class JdaServiceTest {
     assertThat(requestCaptor.firstValue.requestData.first().caseNoteId).isEqualTo(caseNoteId.toString())
     assertThat(requestCaptor.firstValue.requestData.first().caseNoteText)
       .isEqualTo("Prisoner became agitated Amendment text one Amendment text two")
+    assertThat(requestCaptor.firstValue.validityIdentifier.keyInInputData).isEqualTo("/case_note_id")
+    assertThat(requestCaptor.firstValue.validityIdentifier.keyInOutputData).isEqualTo("/case_note_id")
 
     assertThat(result).isEqualTo(response)
     verify(telemetryClient).trackMetric(
