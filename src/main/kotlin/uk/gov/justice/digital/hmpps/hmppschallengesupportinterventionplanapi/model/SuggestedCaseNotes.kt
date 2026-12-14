@@ -27,5 +27,6 @@ data class SuggestedCaseNote(
 @Schema(description = "A single case-note amendment included in the suggested case note output")
 data class SuggestedCaseNoteAmendment(
   val createdAt: LocalDateTime,
+  val authorName: String,
   val annotatedText: String,
 )
