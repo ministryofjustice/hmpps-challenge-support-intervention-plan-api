@@ -316,6 +316,7 @@ class CaseNoteAnnotationsService(
       .map { amendment ->
         SuggestedCaseNoteAmendment(
           createdAt = amendment.creationDateTime,
+          authorName = amendment.authorName,
           annotatedText = highlightAnnotationMatches(amendment.additionalNoteText, annotationTexts),
         )
       }

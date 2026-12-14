@@ -54,6 +54,7 @@ class SuggestedCaseNotesControllerTest {
           amendments = listOf(
             SuggestedCaseNoteAmendment(
               createdAt = LocalDateTime.of(2026, 7, 9, 10, 5),
+              authorName = "Amendment Author",
               annotatedText = "Amended note text",
             ),
           ),
