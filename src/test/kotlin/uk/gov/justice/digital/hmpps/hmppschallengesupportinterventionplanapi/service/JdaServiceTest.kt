@@ -56,6 +56,7 @@ class JdaServiceTest {
       "case-note-analysis",
       1,
       true,
+      true,
     )
 
   private val serviceWithFeatureDisabled =
@@ -66,6 +67,19 @@ class JdaServiceTest {
       telemetryClient,
       "case-note-analysis",
       1,
+      false,
+      true,
+    )
+
+  private val serviceWithValidityIdentifierDisabled =
+    JdaService(
+      caseNotesService,
+      jdaClient,
+      csipAssistConfig,
+      telemetryClient,
+      "case-note-analysis",
+      1,
+      true,
       false,
     )
 
@@ -105,8 +119,8 @@ class JdaServiceTest {
       .isEqualTo("Prisoner became agitated Amendment text one Amendment text two")
     assertThat(requestCaptor.firstValue.requestData.first().caseNoteId)
       .isEqualTo("f4ee95d0-49a4-46a2-a485-b8f26f089170")
-    assertThat(requestCaptor.firstValue.validityIdentifier.keyInInputData).isEqualTo("/case_note_id")
-    assertThat(requestCaptor.firstValue.validityIdentifier.keyInOutputData).isEqualTo("/case_note_id")
+    assertThat(requestCaptor.firstValue.validityIdentifier?.keyInInputData).isEqualTo("/case_note_id")
+    assertThat(requestCaptor.firstValue.validityIdentifier?.keyInOutputData).isEqualTo("/case_note_id")
     verify(telemetryClient).trackMetric(
       "CaseNotesQueued",
       1.0,
@@ -135,6 +149,23 @@ class JdaServiceTest {
     )
 
     verify(jdaClient, never()).submitRequest(any<JdaRequest<List<CaseNoteAnalysisItem>>>())
+  }
+
+  @Test
+  fun `submitCaseNotesForAnalysis omits validityIdentifier when feature flag disabled`() {
+    whenever(csipAssistConfig.isActivePrison(prisonCode)).thenReturn(true)
+    whenever(caseNotesService.getCaseNotes(any(), any())).thenReturn(testCaseNotesResponse())
+
+    serviceWithValidityIdentifierDisabled.submitCaseNotesForAnalysis(
+      offenderIdentifier = offenderIdentifier,
+      prisonCode = prisonCode,
+      correlationId = correlationId,
+    )
+
+    val requestCaptor = argumentCaptor<JdaRequest<List<CaseNoteAnalysisItem>>>()
+    verify(jdaClient).queueRequest(requestCaptor.capture())
+
+    assertThat(requestCaptor.firstValue.validityIdentifier).isNull()
   }
 
   @Test
@@ -232,8 +263,8 @@ class JdaServiceTest {
     assertThat(requestCaptor.firstValue.requestData.first().caseNoteId).isEqualTo(caseNoteId.toString())
     assertThat(requestCaptor.firstValue.requestData.first().caseNoteText)
       .isEqualTo("Prisoner became agitated Amendment text one Amendment text two")
-    assertThat(requestCaptor.firstValue.validityIdentifier.keyInInputData).isEqualTo("/case_note_id")
-    assertThat(requestCaptor.firstValue.validityIdentifier.keyInOutputData).isEqualTo("/case_note_id")
+    assertThat(requestCaptor.firstValue.validityIdentifier?.keyInInputData).isEqualTo("/case_note_id")
+    assertThat(requestCaptor.firstValue.validityIdentifier?.keyInOutputData).isEqualTo("/case_note_id")
 
     assertThat(result).isEqualTo(response)
     verify(telemetryClient).trackMetric(
@@ -261,6 +292,26 @@ class JdaServiceTest {
         "investigationId" to investigationId.toString(),
       ),
     )
+  }
+
+  @Test
+  fun `submitCaseNotesForReAnalysis omits validityIdentifier when feature flag disabled`() {
+    val caseNote = testCaseNote(locationId = prisonCode)
+    val response = testJdaRequestResponse()
+    whenever(caseNotesService.getCaseNote(offenderIdentifier, caseNoteId)).thenReturn(caseNote)
+    whenever(csipAssistConfig.isActivePrison(prisonCode)).thenReturn(true)
+    whenever(jdaClient.submitRequest(any<JdaRequest<List<CaseNoteAnalysisItem>>>())).thenReturn(response)
+
+    serviceWithValidityIdentifierDisabled.submitCaseNotesForReAnalysis(
+      offenderIdentifier = offenderIdentifier,
+      investigationId = investigationId,
+      caseNoteId = caseNoteId,
+    )
+
+    val requestCaptor = argumentCaptor<JdaRequest<List<CaseNoteAnalysisItem>>>()
+    verify(jdaClient).submitRequest(requestCaptor.capture())
+
+    assertThat(requestCaptor.firstValue.validityIdentifier).isNull()
   }
 
   @Test
