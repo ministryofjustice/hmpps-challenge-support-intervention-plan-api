@@ -27,6 +27,8 @@ class JdaService(
   private val promptVersion: Int,
   @Value("\${feature.csip-assist}")
   private val featureFlag: Boolean,
+  @Value("\${jda.validity-identifier.enabled:false}")
+  private val validityIdentifierEnabled: Boolean,
 ) {
 
   private companion object {
@@ -60,7 +62,7 @@ class JdaService(
       log.info("Queueing case notes for JDA analysis for correlationId={}, offenderIdentifier={}, prisonCode={}", correlationId, offenderIdentifier, prisonCode)
       try {
         jdaClient.queueRequest(
-          caseNotes.toJdaRequest(correlationId, promptKey, promptVersion),
+          caseNotes.toJdaRequest(correlationId, promptKey, promptVersion, validityIdentifierEnabled),
         )
         trackCaseNotesQueuedMetric(prisonCode, caseNoteCount, "initial")
         trackInvestigationProcessedMetric(prisonCode, correlationId, "initial")
@@ -175,5 +177,5 @@ class JdaService(
   private fun buildJdaRequest(
     correlationId: String,
     caseNote: CaseNote,
-  ): JdaRequest<List<CaseNoteAnalysisItem>> = listOf(caseNote).toJdaRequest(correlationId, promptKey, promptVersion)
+  ): JdaRequest<List<CaseNoteAnalysisItem>> = listOf(caseNote).toJdaRequest(correlationId, promptKey, promptVersion, validityIdentifierEnabled)
 }
