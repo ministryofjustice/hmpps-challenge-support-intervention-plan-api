@@ -12,11 +12,17 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.http.HttpStatus
 import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.client.WebClientResponseException
+import tools.jackson.module.kotlin.jsonMapper
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.enumeration.BehaviourType
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.enumeration.JdaDequeueResponseStatus
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.exception.DownstreamServiceException
+import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.exception.JdaAsyncFallbackException
+import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.exception.JdaException
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.integration.wiremock.JdaMockServer
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.model.jda.JdaPrompt
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.model.jda.JdaRequest
@@ -32,7 +38,7 @@ class JdaClientTest {
   fun resetMocks() {
     server.resetRequests()
     val webClient = WebClient.create("http://localhost:${server.port()}")
-    client = JdaClient(webClient)
+    client = JdaClient(webClient, jsonMapper())
   }
 
   @Test
@@ -177,7 +183,7 @@ class JdaClientTest {
   }
 
   @Test
-  fun `submitRequest - downstream service exception`() {
+  fun `submitRequest - JDA error without parseable body throws JdaException`() {
     val correlationId = "f4f7ac6f-1d75-472f-a3a0-f0ee8a33fbbb"
     server.stubSubmitRequestException()
 
@@ -187,10 +193,194 @@ class JdaClientTest {
       requestData = emptyList<String>(),
     )
 
-    val exception = assertThrows<DownstreamServiceException> { client.submitRequest(request) }
+    val exception = assertThrows<JdaException> { client.submitRequest(request) }
 
-    assertThat(exception.message).isEqualTo("Submit case notes request failed")
+    assertThat(exception).isNotInstanceOf(JdaAsyncFallbackException::class.java)
+    assertThat(exception.errorCode).isNull()
+    assertThat(exception.httpStatus).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR)
+    assertThat(exception.cause).isInstanceOf(WebClientResponseException::class.java)
     server.verify(exactly(1), postRequestedFor(urlEqualTo("/v1/submitrequest")))
+  }
+
+  @Test
+  fun `submitRequest - other JDA error codes throw generic JdaException`() {
+    val correlationId = "f4f7ac6f-1d75-472f-a3a0-f0ee8a33fbbb"
+    server.stubSubmitRequestOtherError()
+
+    val request = JdaRequest(
+      correlationId = correlationId,
+      prompt = JdaPrompt(key = "case-note-analysis", version = 0),
+      requestData = emptyList<String>(),
+    )
+
+    val exception = assertThrows<JdaException> { client.submitRequest(request) }
+
+    assertThat(exception).isNotInstanceOf(JdaAsyncFallbackException::class.java)
+    assertThat(exception.errorCode).isEqualTo("VALIDATION_ERROR")
+    assertThat(exception.errorMessage).isEqualTo("The request payload was invalid")
+    assertThat(exception.stage).isEqualTo("validation")
+    assertThat(exception.httpStatus).isEqualTo(HttpStatus.BAD_REQUEST)
+    server.verify(exactly(1), postRequestedFor(urlEqualTo("/v1/submitrequest")))
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = [401, 403, 429, 500, 502, 503, 504])
+  fun `submitRequest - HTTP 200 failed LLM_REFUSED_REQUEST GATEWAY with retryable gateway status throws JdaAsyncFallbackException`(gatewayStatus: Int) {
+    val correlationId = "f4f7ac6f-1d75-472f-a3a0-f0ee8a33fbbb"
+    server.stubSubmitRequestFailed(
+      message = "AI Gateway api call exception:com.openai.errors.UnauthorizedException: $gatewayStatus: some message, AI Gateway http error response code: $gatewayStatus",
+    )
+
+    val request = JdaRequest(
+      correlationId = correlationId,
+      prompt = JdaPrompt(key = "case-note-analysis", version = 0),
+      requestData = emptyList<String>(),
+    )
+
+    val exception = assertThrows<JdaAsyncFallbackException> { client.submitRequest(request) }
+
+    assertThat(exception.errorCode).isEqualTo("LLM_REFUSED_REQUEST")
+    assertThat(exception.stage).isEqualTo("GATEWAY")
+    assertThat(exception.httpStatus).isEqualTo(HttpStatus.OK)
+    server.verify(exactly(1), postRequestedFor(urlEqualTo("/v1/submitrequest")))
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = [400, 404, 422])
+  fun `submitRequest - HTTP 200 failed with non-retryable gateway status does not trigger fallback`(gatewayStatus: Int) {
+    val correlationId = "f4f7ac6f-1d75-472f-a3a0-f0ee8a33fbbb"
+    server.stubSubmitRequestFailed(
+      message = "AI Gateway api call exception: some message, AI Gateway http error response code: $gatewayStatus",
+    )
+
+    val request = JdaRequest(
+      correlationId = correlationId,
+      prompt = JdaPrompt(key = "case-note-analysis", version = 0),
+      requestData = emptyList<String>(),
+    )
+
+    val exception = assertThrows<JdaException> { client.submitRequest(request) }
+
+    assertThat(exception).isNotInstanceOf(JdaAsyncFallbackException::class.java)
+    assertThat(exception.errorCode).isEqualTo("LLM_REFUSED_REQUEST")
+  }
+
+  @Test
+  fun `submitRequest - HTTP 200 failed with incorrect error code does not trigger fallback`() {
+    val correlationId = "f4f7ac6f-1d75-472f-a3a0-f0ee8a33fbbb"
+    server.stubSubmitRequestFailed(
+      code = "RESPONSE_CONTRACT_VALIDATION_FAILED",
+      message = "AI Gateway http error response code: 503",
+    )
+
+    val request = JdaRequest(
+      correlationId = correlationId,
+      prompt = JdaPrompt(key = "case-note-analysis", version = 0),
+      requestData = emptyList<String>(),
+    )
+
+    val exception = assertThrows<JdaException> { client.submitRequest(request) }
+
+    assertThat(exception).isNotInstanceOf(JdaAsyncFallbackException::class.java)
+    assertThat(exception.errorCode).isEqualTo("RESPONSE_CONTRACT_VALIDATION_FAILED")
+  }
+
+  @Test
+  fun `submitRequest - HTTP 200 failed with incorrect stage does not trigger fallback`() {
+    val correlationId = "f4f7ac6f-1d75-472f-a3a0-f0ee8a33fbbb"
+    server.stubSubmitRequestFailed(
+      stage = "REQUEST_CONTRACT_VALIDATION_FAILED",
+      message = "AI Gateway http error response code: 503",
+    )
+
+    val request = JdaRequest(
+      correlationId = correlationId,
+      prompt = JdaPrompt(key = "case-note-analysis", version = 0),
+      requestData = emptyList<String>(),
+    )
+
+    val exception = assertThrows<JdaException> { client.submitRequest(request) }
+
+    assertThat(exception).isNotInstanceOf(JdaAsyncFallbackException::class.java)
+    assertThat(exception.stage).isEqualTo("REQUEST_CONTRACT_VALIDATION_FAILED")
+  }
+
+  @Test
+  fun `submitRequest - HTTP 200 failed with missing gateway http status marker does not trigger fallback`() {
+    val correlationId = "f4f7ac6f-1d75-472f-a3a0-f0ee8a33fbbb"
+    server.stubSubmitRequestFailed(
+      message = "AI Gateway api call exception:com.openai.errors.UnauthorizedException: 401: Authentication Error",
+    )
+
+    val request = JdaRequest(
+      correlationId = correlationId,
+      prompt = JdaPrompt(key = "case-note-analysis", version = 0),
+      requestData = emptyList<String>(),
+    )
+
+    val exception = assertThrows<JdaException> { client.submitRequest(request) }
+
+    assertThat(exception).isNotInstanceOf(JdaAsyncFallbackException::class.java)
+  }
+
+  @Test
+  fun `submitRequest - HTTP 200 failed with malformed gateway http status marker does not trigger fallback`() {
+    val correlationId = "f4f7ac6f-1d75-472f-a3a0-f0ee8a33fbbb"
+    server.stubSubmitRequestFailed(
+      message = "AI Gateway http error response code: not-a-number",
+    )
+
+    val request = JdaRequest(
+      correlationId = correlationId,
+      prompt = JdaPrompt(key = "case-note-analysis", version = 0),
+      requestData = emptyList<String>(),
+    )
+
+    val exception = assertThrows<JdaException> { client.submitRequest(request) }
+
+    assertThat(exception).isNotInstanceOf(JdaAsyncFallbackException::class.java)
+  }
+
+  @Test
+  fun `submitRequest - HTTP 200 failed with an earlier marker occurrence uses the final gateway http status`() {
+    val correlationId = "f4f7ac6f-1d75-472f-a3a0-f0ee8a33fbbb"
+    // An earlier, non-retryable status (400) appears first in the message (e.g. from a nested/retried error),
+    // but the final marker occurrence at the end of the message (503) must be the one that is used.
+    server.stubSubmitRequestFailed(
+      message = "First attempt: AI Gateway http error response code: 400, retried and failed again: " +
+        "AI Gateway http error response code: 503",
+    )
+
+    val request = JdaRequest(
+      correlationId = correlationId,
+      prompt = JdaPrompt(key = "case-note-analysis", version = 0),
+      requestData = emptyList<String>(),
+    )
+
+    val exception = assertThrows<JdaAsyncFallbackException> { client.submitRequest(request) }
+
+    assertThat(exception.errorCode).isEqualTo("LLM_REFUSED_REQUEST")
+    assertThat(exception.stage).isEqualTo("GATEWAY")
+    assertThat(exception.httpStatus).isEqualTo(HttpStatus.OK)
+  }
+
+  @Test
+  fun `submitRequest - HTTP 200 failed with unrelated numbers in message does not falsely extract gateway status`() {
+    val correlationId = "f4f7ac6f-1d75-472f-a3a0-f0ee8a33fbbb"
+    // The message contains a "503" that is NOT the gateway http status marker - it must be ignored.
+    server.stubSubmitRequestFailed(
+      message = "Retried 503 times before giving up, no explicit marker present",
+    )
+
+    val request = JdaRequest(
+      correlationId = correlationId,
+      prompt = JdaPrompt(key = "case-note-analysis", version = 0),
+      requestData = emptyList<String>(),
+    )
+
+    val exception = assertThrows<JdaException> { client.submitRequest(request) }
+
+    assertThat(exception).isNotInstanceOf(JdaAsyncFallbackException::class.java)
   }
 
   @Test

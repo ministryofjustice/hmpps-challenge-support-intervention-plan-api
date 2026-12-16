@@ -9,6 +9,7 @@ import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.cli
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.client.casenotes.toJdaRequest
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.client.jda.JdaClient
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.config.CsipAssistConfig
+import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.exception.JdaAsyncFallbackException
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.model.jda.CaseNoteAnalysisItem
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.model.jda.JdaRequest
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.model.jda.JdaRequestResponse
@@ -119,6 +120,15 @@ class JdaService(
       trackCaseNotesQueuedMetric(prisonCode, 1, "reanalysis")
       trackInvestigationProcessedMetric(prisonCode, investigationId.toString(), "reanalysis")
       response
+    } catch (e: JdaAsyncFallbackException) {
+      fallBackToAsynchronousSubmission(
+        request = request,
+        prisonCode = prisonCode,
+        investigationId = investigationId,
+        correlationId = request.correlationId,
+        prisonerNumber = offenderIdentifier,
+        cause = e,
+      )
     } catch (e: Exception) {
       log.error(
         "Failed to submit case note for JDA re-analysis for investigationId={}, caseNoteId={}",
@@ -127,6 +137,45 @@ class JdaService(
         e,
       )
       throw e
+    }
+  }
+
+  private fun fallBackToAsynchronousSubmission(
+    request: JdaRequest<List<CaseNoteAnalysisItem>>,
+    prisonCode: String,
+    investigationId: UUID,
+    correlationId: String,
+    prisonerNumber: String,
+    cause: JdaAsyncFallbackException,
+  ): JdaRequestResponse? {
+    log.warn(
+      "JDA synchronous request failed with a retryable gateway error. Falling back to asynchronous submission. " +
+        "investigationId={}, correlationId={}, prisonerNumber={}",
+      investigationId,
+      correlationId,
+      prisonerNumber,
+      cause,
+    )
+    return try {
+      jdaClient.queueRequest(request)
+      log.info(
+        "JDA asynchronous fallback submission succeeded. investigationId={}, correlationId={}, prisonerNumber={}",
+        investigationId,
+        correlationId,
+        prisonerNumber,
+      )
+      trackCaseNotesQueuedMetric(prisonCode, 1, "reanalysis-fallback")
+      trackInvestigationProcessedMetric(prisonCode, correlationId, "reanalysis-fallback")
+      null
+    } catch (fallbackException: Exception) {
+      log.error(
+        "JDA asynchronous fallback submission failed. investigationId={}, correlationId={}, prisonerNumber={}",
+        investigationId,
+        correlationId,
+        prisonerNumber,
+        fallbackException,
+      )
+      throw fallbackException
     }
   }
 
