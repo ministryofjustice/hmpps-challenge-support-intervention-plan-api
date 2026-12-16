@@ -517,6 +517,7 @@ class CaseNoteAnnotationsServiceTest {
     assertThat(note1.amendments).isEmpty()
     assertThat(note2.annotatedCaseNote).doesNotContain("<span class=\"annotation-type\">")
     assertThat(note2.amendments).hasSize(1)
+    assertThat(note2.amendments.first().authorName).isEqualTo("Test User")
     assertThat(note2.amendments.first().annotatedText)
       .contains("<span class=\"annotation-type\">$sharedText</span>")
   }

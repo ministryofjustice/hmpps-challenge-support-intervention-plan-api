@@ -12,6 +12,7 @@ import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.exc
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.model.jda.CaseNoteAnalysisItem
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.model.jda.JdaPrompt
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.model.jda.JdaRequest
+import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.model.jda.ValidityIdentifier
 import java.time.LocalDateTime
 import java.util.UUID
 
@@ -159,12 +160,14 @@ fun CaseNotesResponse.toJdaRequest(
   correlationId: String,
   promptKey: String,
   promptVersion: Int,
-): JdaRequest<List<CaseNoteAnalysisItem>> = content.toJdaRequest(correlationId, promptKey, promptVersion)
+  includeValidityIdentifier: Boolean = false,
+): JdaRequest<List<CaseNoteAnalysisItem>> = content.toJdaRequest(correlationId, promptKey, promptVersion, includeValidityIdentifier)
 
 fun List<CaseNote>.toJdaRequest(
   correlationId: String,
   promptKey: String,
   promptVersion: Int,
+  includeValidityIdentifier: Boolean = false,
 ): JdaRequest<List<CaseNoteAnalysisItem>> = JdaRequest(
   correlationId = correlationId,
   prompt = JdaPrompt(
@@ -174,6 +177,7 @@ fun List<CaseNote>.toJdaRequest(
   requestData = map { caseNote ->
     caseNote.toCaseNoteAnalysisItem(caseNote.toJdaCaseNoteText())
   },
+  validityIdentifier = if (includeValidityIdentifier) ValidityIdentifier.CASE_NOTE_ID else null,
 )
 
 private fun CaseNote.toJdaCaseNoteText(): String = (

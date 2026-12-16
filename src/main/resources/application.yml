@@ -130,6 +130,8 @@ csip:
 jda:
   prompt-key: case-note-analysis
   prompt-version: ${JDA_PROMPT_VERSION:1}
+  validity-identifier:
+    enabled: ${JDA_VALIDITY_IDENTIFIER_ENABLED:false}
 
 case-note-annotations:
   max-processing-duration: 30s
