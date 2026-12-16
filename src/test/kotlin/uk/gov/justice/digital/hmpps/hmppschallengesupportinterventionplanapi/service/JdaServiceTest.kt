@@ -15,6 +15,7 @@ import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
+import org.springframework.http.HttpStatus
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.client.casenotes.CaseNote
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.client.casenotes.CaseNoteAmendment
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.client.casenotes.CaseNotesMetadata
@@ -23,6 +24,8 @@ import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.cli
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.config.CsipAssistConfig
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.enumeration.BehaviourType
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.enumeration.JdaDequeueResponseStatus
+import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.exception.JdaAsyncFallbackException
+import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.exception.JdaException
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.model.jda.CaseNoteAnalysisItem
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.model.jda.JdaDequeueResponse
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.model.jda.JdaDequeueResponseData
@@ -56,6 +59,7 @@ class JdaServiceTest {
       "case-note-analysis",
       1,
       true,
+      true,
     )
 
   private val serviceWithFeatureDisabled =
@@ -66,6 +70,19 @@ class JdaServiceTest {
       telemetryClient,
       "case-note-analysis",
       1,
+      false,
+      true,
+    )
+
+  private val serviceWithValidityIdentifierDisabled =
+    JdaService(
+      caseNotesService,
+      jdaClient,
+      csipAssistConfig,
+      telemetryClient,
+      "case-note-analysis",
+      1,
+      true,
       false,
     )
 
@@ -105,8 +122,8 @@ class JdaServiceTest {
       .isEqualTo("Prisoner became agitated Amendment text one Amendment text two")
     assertThat(requestCaptor.firstValue.requestData.first().caseNoteId)
       .isEqualTo("f4ee95d0-49a4-46a2-a485-b8f26f089170")
-    assertThat(requestCaptor.firstValue.validityIdentifier.keyInInputData).isEqualTo("/case_note_id")
-    assertThat(requestCaptor.firstValue.validityIdentifier.keyInOutputData).isEqualTo("/case_note_id")
+    assertThat(requestCaptor.firstValue.validityIdentifier?.keyInInputData).isEqualTo("/case_note_id")
+    assertThat(requestCaptor.firstValue.validityIdentifier?.keyInOutputData).isEqualTo("/case_note_id")
     verify(telemetryClient).trackMetric(
       "CaseNotesQueued",
       1.0,
@@ -135,6 +152,23 @@ class JdaServiceTest {
     )
 
     verify(jdaClient, never()).submitRequest(any<JdaRequest<List<CaseNoteAnalysisItem>>>())
+  }
+
+  @Test
+  fun `submitCaseNotesForAnalysis omits validityIdentifier when feature flag disabled`() {
+    whenever(csipAssistConfig.isActivePrison(prisonCode)).thenReturn(true)
+    whenever(caseNotesService.getCaseNotes(any(), any())).thenReturn(testCaseNotesResponse())
+
+    serviceWithValidityIdentifierDisabled.submitCaseNotesForAnalysis(
+      offenderIdentifier = offenderIdentifier,
+      prisonCode = prisonCode,
+      correlationId = correlationId,
+    )
+
+    val requestCaptor = argumentCaptor<JdaRequest<List<CaseNoteAnalysisItem>>>()
+    verify(jdaClient).queueRequest(requestCaptor.capture())
+
+    assertThat(requestCaptor.firstValue.validityIdentifier).isNull()
   }
 
   @Test
@@ -232,8 +266,8 @@ class JdaServiceTest {
     assertThat(requestCaptor.firstValue.requestData.first().caseNoteId).isEqualTo(caseNoteId.toString())
     assertThat(requestCaptor.firstValue.requestData.first().caseNoteText)
       .isEqualTo("Prisoner became agitated Amendment text one Amendment text two")
-    assertThat(requestCaptor.firstValue.validityIdentifier.keyInInputData).isEqualTo("/case_note_id")
-    assertThat(requestCaptor.firstValue.validityIdentifier.keyInOutputData).isEqualTo("/case_note_id")
+    assertThat(requestCaptor.firstValue.validityIdentifier?.keyInInputData).isEqualTo("/case_note_id")
+    assertThat(requestCaptor.firstValue.validityIdentifier?.keyInOutputData).isEqualTo("/case_note_id")
 
     assertThat(result).isEqualTo(response)
     verify(telemetryClient).trackMetric(
@@ -264,6 +298,26 @@ class JdaServiceTest {
   }
 
   @Test
+  fun `submitCaseNotesForReAnalysis omits validityIdentifier when feature flag disabled`() {
+    val caseNote = testCaseNote(locationId = prisonCode)
+    val response = testJdaRequestResponse()
+    whenever(caseNotesService.getCaseNote(offenderIdentifier, caseNoteId)).thenReturn(caseNote)
+    whenever(csipAssistConfig.isActivePrison(prisonCode)).thenReturn(true)
+    whenever(jdaClient.submitRequest(any<JdaRequest<List<CaseNoteAnalysisItem>>>())).thenReturn(response)
+
+    serviceWithValidityIdentifierDisabled.submitCaseNotesForReAnalysis(
+      offenderIdentifier = offenderIdentifier,
+      investigationId = investigationId,
+      caseNoteId = caseNoteId,
+    )
+
+    val requestCaptor = argumentCaptor<JdaRequest<List<CaseNoteAnalysisItem>>>()
+    verify(jdaClient).submitRequest(requestCaptor.capture())
+
+    assertThat(requestCaptor.firstValue.validityIdentifier).isNull()
+  }
+
+  @Test
   fun `submitCaseNotesForReAnalysis logs contextual failure and propagates exception`(output: CapturedOutput) {
     val failure = RuntimeException("submit unavailable")
     whenever(caseNotesService.getCaseNote(offenderIdentifier, caseNoteId)).thenReturn(testCaseNote(prisonCode))
@@ -278,6 +332,115 @@ class JdaServiceTest {
     assertThat(output.out).contains(
       "Failed to submit case note for JDA re-analysis for investigationId=$investigationId, caseNoteId=$caseNoteId",
     )
+    verify(jdaClient, never()).queueRequest(any<JdaRequest<List<CaseNoteAnalysisItem>>>())
+  }
+
+  @Test
+  fun `submitCaseNotesForReAnalysis falls back to queueRequest with the same request on a retryable gateway failure and does not rethrow`(
+    output: CapturedOutput,
+  ) {
+    val caseNote = testCaseNote(locationId = prisonCode)
+    val gatewayUnavailable = JdaAsyncFallbackException(
+      errorMessage = "The AI gateway is temporarily unavailable",
+      stage = "submission",
+      httpStatus = HttpStatus.SERVICE_UNAVAILABLE,
+    )
+    whenever(caseNotesService.getCaseNote(offenderIdentifier, caseNoteId)).thenReturn(caseNote)
+    whenever(csipAssistConfig.isActivePrison(prisonCode)).thenReturn(true)
+    whenever(jdaClient.submitRequest(any<JdaRequest<List<CaseNoteAnalysisItem>>>())).thenThrow(gatewayUnavailable)
+
+    val result = service.submitCaseNotesForReAnalysis(
+      offenderIdentifier = offenderIdentifier,
+      investigationId = investigationId,
+      caseNoteId = caseNoteId,
+    )
+
+    assertThat(result).isNull()
+
+    val submittedRequestCaptor = argumentCaptor<JdaRequest<List<CaseNoteAnalysisItem>>>()
+    verify(jdaClient).submitRequest(submittedRequestCaptor.capture())
+
+    val queuedRequestCaptor = argumentCaptor<JdaRequest<List<CaseNoteAnalysisItem>>>()
+    verify(jdaClient).queueRequest(queuedRequestCaptor.capture())
+
+    assertThat(queuedRequestCaptor.firstValue).isSameAs(submittedRequestCaptor.firstValue)
+
+    assertThat(output.out).contains("JDA synchronous request failed with a retryable gateway error. Falling back to asynchronous submission.")
+    assertThat(output.out).contains("JDA asynchronous fallback submission succeeded.")
+    assertThat(output.out).contains("investigationId=$investigationId")
+    assertThat(output.out).contains("correlationId=$investigationId")
+    assertThat(output.out).contains("prisonerNumber=$offenderIdentifier")
+
+    verify(telemetryClient).trackMetric(
+      "CaseNotesQueued",
+      1.0,
+      null,
+      null,
+      null,
+      null,
+      mapOf(
+        "submissionType" to "reanalysis-fallback",
+        "prisonCode" to prisonCode,
+      ),
+    )
+    verify(telemetryClient).trackMetric(
+      "InvestigationsProcessed",
+      1.0,
+      null,
+      null,
+      null,
+      null,
+      mapOf(
+        "submissionType" to "reanalysis-fallback",
+        "prisonCode" to prisonCode,
+        "investigationId" to investigationId.toString(),
+      ),
+    )
+  }
+
+  @Test
+  fun `submitCaseNotesForReAnalysis rethrows when fallback queueRequest also fails`(output: CapturedOutput) {
+    val caseNote = testCaseNote(locationId = prisonCode)
+    val gatewayUnavailable = JdaAsyncFallbackException(
+      errorMessage = "The AI gateway is temporarily unavailable",
+      stage = "submission",
+      httpStatus = HttpStatus.SERVICE_UNAVAILABLE,
+    )
+    val fallbackFailure = RuntimeException("queue unavailable too")
+    whenever(caseNotesService.getCaseNote(offenderIdentifier, caseNoteId)).thenReturn(caseNote)
+    whenever(csipAssistConfig.isActivePrison(prisonCode)).thenReturn(true)
+    whenever(jdaClient.submitRequest(any<JdaRequest<List<CaseNoteAnalysisItem>>>())).thenThrow(gatewayUnavailable)
+    doThrow(fallbackFailure).`when`(jdaClient).queueRequest(any<JdaRequest<List<CaseNoteAnalysisItem>>>())
+
+    val thrown = assertThrows<RuntimeException> {
+      service.submitCaseNotesForReAnalysis(offenderIdentifier, investigationId, caseNoteId)
+    }
+
+    assertThat(thrown).isSameAs(fallbackFailure)
+    assertThat(output.out).contains("JDA asynchronous fallback submission failed.")
+    verify(jdaClient).submitRequest(any<JdaRequest<List<CaseNoteAnalysisItem>>>())
+    verify(jdaClient).queueRequest(any<JdaRequest<List<CaseNoteAnalysisItem>>>())
+  }
+
+  @Test
+  fun `submitCaseNotesForReAnalysis does not fall back for non-retryable JDA errors`(output: CapturedOutput) {
+    val caseNote = testCaseNote(locationId = prisonCode)
+    val otherJdaFailure = JdaException(
+      errorCode = "VALIDATION_ERROR",
+      errorMessage = "The request payload was invalid",
+      stage = "validation",
+      httpStatus = HttpStatus.BAD_REQUEST,
+    )
+    whenever(caseNotesService.getCaseNote(offenderIdentifier, caseNoteId)).thenReturn(caseNote)
+    whenever(csipAssistConfig.isActivePrison(prisonCode)).thenReturn(true)
+    whenever(jdaClient.submitRequest(any<JdaRequest<List<CaseNoteAnalysisItem>>>())).thenThrow(otherJdaFailure)
+
+    val thrown = assertThrows<RuntimeException> {
+      service.submitCaseNotesForReAnalysis(offenderIdentifier, investigationId, caseNoteId)
+    }
+
+    assertThat(thrown).isSameAs(otherJdaFailure)
+    assertThat(output.out).doesNotContain("Falling back to asynchronous submission")
     verify(jdaClient, never()).queueRequest(any<JdaRequest<List<CaseNoteAnalysisItem>>>())
   }
 

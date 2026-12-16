@@ -159,18 +159,28 @@ class CaseNotesMappingsTest {
   }
 
   @Test
-  fun `should populate validityIdentifier on jda request`() {
+  fun `should omit validityIdentifier from jda request by default`() {
     val caseNote = testCaseNote()
     val response = testCaseNotesResponse(caseNote)
 
     val result = response.toJdaRequest("referral-id", "case-note-analysis", 0)
 
-    assertThat(result.validityIdentifier.keyInInputData).isEqualTo("/case_note_id")
-    assertThat(result.validityIdentifier.keyInOutputData).isEqualTo("/case_note_id")
+    assertThat(result.validityIdentifier).isNull()
   }
 
   @Test
-  fun `should serialize validityIdentifier on jda request`() {
+  fun `should populate validityIdentifier on jda request when enabled`() {
+    val caseNote = testCaseNote()
+    val response = testCaseNotesResponse(caseNote)
+
+    val result = response.toJdaRequest("referral-id", "case-note-analysis", 0, includeValidityIdentifier = true)
+
+    assertThat(result.validityIdentifier?.keyInInputData).isEqualTo("/case_note_id")
+    assertThat(result.validityIdentifier?.keyInOutputData).isEqualTo("/case_note_id")
+  }
+
+  @Test
+  fun `should serialize jda request omitting validityIdentifier when disabled`() {
     val caseNote = testCaseNote()
     val response = testCaseNotesResponse(caseNote)
 
@@ -180,8 +190,41 @@ class CaseNotesMappingsTest {
       jsonMapper.writeValueAsString(result),
     )
 
+    assertThat(jsonNode.has("validityIdentifier")).isFalse()
+  }
+
+  @Test
+  fun `should serialize validityIdentifier on jda request when enabled`() {
+    val caseNote = testCaseNote()
+    val response = testCaseNotesResponse(caseNote)
+
+    val result = response.toJdaRequest("referral-id", "case-note-analysis", 0, includeValidityIdentifier = true)
+
+    val jsonNode = jsonMapper.readTree(
+      jsonMapper.writeValueAsString(result),
+    )
+
     assertThat(jsonNode["validityIdentifier"]["keyInInputData"].asText()).isEqualTo("/case_note_id")
     assertThat(jsonNode["validityIdentifier"]["keyInOutputData"].asText()).isEqualTo("/case_note_id")
+  }
+
+  @Test
+  fun `should omit validityIdentifier from list-based jda request by default`() {
+    val caseNote = testCaseNote()
+
+    val result = listOf(caseNote).toJdaRequest("referral-id", "case-note-analysis", 0)
+
+    assertThat(result.validityIdentifier).isNull()
+  }
+
+  @Test
+  fun `should populate validityIdentifier on list-based jda request when enabled`() {
+    val caseNote = testCaseNote()
+
+    val result = listOf(caseNote).toJdaRequest("referral-id", "case-note-analysis", 0, includeValidityIdentifier = true)
+
+    assertThat(result.validityIdentifier?.keyInInputData).isEqualTo("/case_note_id")
+    assertThat(result.validityIdentifier?.keyInOutputData).isEqualTo("/case_note_id")
   }
 
   private fun testCaseNotesResponse(

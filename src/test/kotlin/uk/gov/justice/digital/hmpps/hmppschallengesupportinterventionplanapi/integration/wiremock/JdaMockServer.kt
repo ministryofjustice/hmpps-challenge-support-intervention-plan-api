@@ -162,6 +162,63 @@ class JdaMockServer : WireMockServer(8114) {
       .willReturn(aResponse().withStatus(500)),
   )
 
+  fun stubSubmitRequestFailed(
+    code: String = "LLM_REFUSED_REQUEST",
+    stage: String = "GATEWAY",
+    message: String = "AI Gateway api call exception:com.openai.errors.UnauthorizedException: 401: Authentication Error, Invalid API key provided..message, AI Gateway http error response code: 401",
+  ): StubMapping = stubFor(
+    post("/v1/submitrequest")
+      .willReturn(
+        aResponse()
+          .withHeader("Content-Type", "application/json")
+          .withBody(
+            """
+            {
+              "requestId": "01a27e8f-3f98-714d-ba42-380546070bdc",
+              "correlationId": "240282c0-864c-4c12-b903-c07571c6eec1",
+              "prompt": {
+                "key": "5ccc5bbc-a875-4f07-8379-2d2980ced2ee",
+                "version": 1
+              },
+              "status": "failed",
+              "receiptId": null,
+              "responseData": {
+                "code": "$code",
+                "message": "$message",
+                "stage": "$stage"
+              },
+              "missingIdentifiers": [],
+              "metaData": {
+                "requestType": "sync",
+                "submittedAt": "2026-06-27T09:55:03Z"
+              }
+            }
+            """.trimIndent(),
+          )
+          .withStatus(200),
+      ),
+  )
+
+  fun stubSubmitRequestOtherError(): StubMapping = stubFor(
+    post("/v1/submitrequest")
+      .willReturn(
+        aResponse()
+          .withHeader("Content-Type", "application/json")
+          .withBody(
+            """
+            {
+              "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "The request payload was invalid",
+                "stage": "validation"
+              }
+            }
+            """.trimIndent(),
+          )
+          .withStatus(400),
+      ),
+  )
+
   fun stubQueueRequestAccepted(): StubMapping = stubFor(
     post("/v1/queuerequest")
       .willReturn(aResponse().withStatus(202)),
