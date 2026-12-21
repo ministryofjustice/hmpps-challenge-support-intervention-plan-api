@@ -42,7 +42,7 @@ These pages render case notes with relevant text highlighted:
 - If an investigation has no stored analysis, CSIP starts the initial asynchronous analysis flow.
 - Otherwise, CSIP fetches the current case note to determine its prison and applies the CSIP Assist feature and prison eligibility checks.
 - If the feature is enabled and the prison is eligible, CSIP submits that case note with a `POST` request to JDA's `/v1/submitrequest` endpoint for synchronous re-analysis.
-- On success, JDA returns the updated analysis immediately, and CSIP replaces the stored analysis and evidence spans for that case note and investigation.
+- On success, JDA returns the analysis immediately. CSIP stores it with its case-note references and annotations, creating a record if none exists for that investigation and case note, or replacing the existing analysis and annotations if one does.
 - If JDA returns a retryable gateway failure, CSIP submits the same request to `/v1/queuerequest`. JDA processes it asynchronously, and the existing CronJob processes the response queue and persists the analysis.
 - If the case note cannot be fetched, no analysis is submitted. Other submission failures, including a failed fallback submission, propagate to the caller.
 
@@ -116,7 +116,7 @@ The synchronous JDA re-analysis flow does not have an automatic HTTP retry mecha
 - If the HTTP call fails because of a network exception or an HTTP 5xx response, the failure propagates instead of being retried automatically by the JDA HTTP client.
 - If the synchronous call was triggered by a case-note domain event, failure of the event handler can leave the event available for SQS delivery retry or redelivery through the domain-events dead-letter queue process.
 - If JDA responds successfully but persistence fails, the database transaction prevents the partial response from being committed for that case note; the domain-event process can handle redelivery.
-- If JDA responds successfully, CSIP replaces the existing analysis and annotations for the matching investigation and case-note pair.
+- If JDA responds successfully, CSIP stores or replaces the analysis and annotations for the matching investigation and case-note pair, depending on whether a record already exists.
 
 ## Application Insights analytics
 
@@ -252,7 +252,7 @@ flowchart TD
     K -->|No| D
     K -->|Yes| L["POST /v1/submitrequest"]
     L --> M{"Synchronous result?"}
-    M -->|Success| N["Replace stored analysis and annotations"]
+    M -->|Success| N["Store analysis and annotations<br/>(create or replace matching record)"]
     N --> D
     M -->|Retryable gateway failure| O["POST /v1/queuerequest<br/>with same request"]
     O -->|Accepted| P["JDA processes request and stores response in its own SQS queue<br/>See CronJob flow"]
