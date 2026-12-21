@@ -1,5 +1,11 @@
 # Case note processing
 
+## Summary
+
+CSIP Assist helps caseworkers review case notes relevant to an investigation by presenting AI-generated analysis and annotations alongside the original notes. CSIP sends analysis requests to JDA, an API that routes them to an AI agent through the AI Gateway. CSIP stores the analysis, case-note references and annotations—not a copy of the full case note.
+
+When an investigation first needs analysis, CSIP queues the prisoner’s recent case notes through JDA. For later case-note creations or updates, CSIP analyzes only the affected note if the investigation already has analysis; otherwise, it starts the initial flow. JDA usually returns re-analysis results immediately, but a retryable gateway failure sends the request to the queue. A scheduled job collects and stores queued results. When a case note is deleted, CSIP removes its associated analysis and annotations from the relevant investigations.
+
 ## Initial Async flow
 CSIP Assist is a general term to describe the process of sending case notes to JDA for analysis and presenting the results to users to help them complete the investigation process.
 
