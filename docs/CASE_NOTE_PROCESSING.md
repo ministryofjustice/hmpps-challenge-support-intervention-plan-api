@@ -17,8 +17,8 @@ JDA then processes the case notes and returns its analysis:
 - The JDA process ends here.
 
 CSIP has a cron job that periodically processes the JDA response queue:
-- A Kubernetes CronJob calls the CSIP API at regular intervals.
-- The CSIP API dequeues completed JDA responses and persists the analysis.
+- A Kubernetes CronJob calls the CSIP API's `POST /queue/case-note-annotations` endpoint at regular intervals.
+- The CSIP API retrieves responses from JDA's `GET /v1/dequeueresponse` endpoint and persists the analysis, continuing until the queue is empty or the processing time limit is reached.
 - CSIP will persist analysis to its DB tables, specifically case_notes_analysed and case_note_annotations
 - The CSIP queue-processing process ends here.
 
@@ -42,10 +42,9 @@ These pages render case notes with relevant text highlighted:
 - If an investigation has no stored analysis, CSIP starts the initial asynchronous analysis flow.
 - Otherwise, CSIP fetches the current case note to determine its prison and applies the CSIP Assist feature and prison eligibility checks.
 - If the feature is enabled and the prison is eligible, CSIP submits that case note with a `POST` request to JDA's `/v1/submitrequest` endpoint for synchronous re-analysis.
-- JDA processes the case note and returns the updated analysis immediately.
-- CSIP replaces the stored analysis and evidence spans for that case note and investigation.
-- If the case note cannot be fetched or JDA does not return a response, no analysis is persisted.
-- The process ends; no response queue or CronJob is involved.
+- On success, JDA returns the updated analysis immediately, and CSIP replaces the stored analysis and evidence spans for that case note and investigation.
+- If JDA returns a retryable gateway failure, CSIP submits the same request to `/v1/queuerequest`. JDA processes it asynchronously, and the existing CronJob processes the response queue and persists the analysis.
+- If the case note cannot be fetched, no analysis is submitted. Other submission failures, including a failed fallback submission, propagate to the caller.
 
 ## Case-note deletions after an investigation has already been triggered
 
@@ -91,7 +90,7 @@ The JDA retry mechanism does not restart or discard database work simply because
 - Successfully committed items are therefore not duplicated or thrown away. A partially failed item is rolled back by its transaction and may be retried when the response is retrieved again.
 - An item that has been fully processed is not persisted a second copy: it is updated or replaced by matching investigation and case-note identifiers.
 
-CSIP does not apply this retry mechanism to the initial batch submission or the synchronous re-analysis request. A failure from either operation propagates to the caller or domain-event handler instead of being retried automatically at the JDA HTTP client.
+CSIP does not apply this HTTP retry mechanism to the initial batch submission or the synchronous re-analysis request. Eligible synchronous gateway failures instead fall back to asynchronous submission; other failures propagate to the caller or domain-event handler.
 
 ## Retries and acknowledgements
 
@@ -112,6 +111,8 @@ The domain-event acknowledgement therefore depends on successful handler executi
 The synchronous JDA re-analysis flow does not have an automatic HTTP retry mechanism:
 
 - CSIP sends the case note with a `POST` request to JDA's `/v1/submitrequest` endpoint and waits for JDA's response.
+- When a successful HTTP response reports `LLM_REFUSED_REQUEST` at the `GATEWAY` stage with a gateway HTTP status of 401, 403, 429 or 5xx, CSIP submits the same request through `/v1/queuerequest`. The existing queue-processing job later persists and acknowledges the response.
+- If the fallback submission fails, that failure propagates.
 - If the HTTP call fails because of a network exception or an HTTP 5xx response, the failure propagates instead of being retried automatically by the JDA HTTP client.
 - If the synchronous call was triggered by a case-note domain event, failure of the event handler can leave the event available for SQS delivery retry or redelivery through the domain-events dead-letter queue process.
 - If JDA responds successfully but persistence fails, the database transaction prevents the partial response from being committed for that case note; the domain-event process can handle redelivery.
@@ -128,11 +129,11 @@ CSIP sends both custom metrics and custom events to Application Insights. They a
 - Recorded when CSIP successfully submits case notes to JDA.
 - The metric value is the number of case notes queued or submitted.
 - Initial asynchronous analysis records the number of case notes returned for the prisoner.
-- Synchronous re-analysis records a value of `1` for the one case note submitted.
+- Synchronous re-analysis and its asynchronous fallback record a value of `1` for the one case note submitted.
 
 Dimensions:
 
-- `submissionType`: `initial` or `reanalysis`
+- `submissionType`: `initial`, `reanalysis` or `reanalysis-fallback`
 - `prisonCode`: the prison associated with the submitted case note
 
 #### `InvestigationsProcessed`
@@ -143,7 +144,7 @@ Dimensions:
 
 Dimensions:
 
-- `submissionType`: `initial` or `reanalysis`
+- `submissionType`: `initial`, `reanalysis` or `reanalysis-fallback`
 - `prisonCode`: the prison associated with the submitted case note
 - `investigationId`: the CSIP investigation or referral ID used as JDA's correlation ID
 
@@ -161,50 +162,102 @@ The Case Notes API client also emits `GetCaseNoteFailed` when a case-note reques
 
 These custom metrics and events support operational dashboards and investigations in Application Insights. They complement, rather than replace, application logs and the JDA/CSIP database records.
 
-## Async and sync flow diagram (install Mermaid plugin for IntelliJ to view)
+## 1. Initial analysis flow
+
+The diagrams use Mermaid (install the Mermaid plugin to view them in IntelliJ).
 
 ```mermaid
 flowchart TD
-    A["Case-note or investigation event"] --> B{"CSIP Assist enabled<br/>and prison in scope?"}
-
+    A["Initial analysis requested"] --> B{"CSIP Assist enabled<br/>and prison in scope?"}
     B -->|No| C["End process"]
-    B -->|Yes| D{"Which flow?"}
-
-    D -->|Initial async| E["Get prisoner's recent case notes"]
+    B -->|Yes| E["Get prisoner's recent case notes"]
     E --> F{"Case notes found?"}
     F -->|No| C
     F -->|Yes| G["Convert notes to JDA objects"]
     G --> H["POST /v1/queuerequest"]
-    H --> I["JDA processes batch and stores response"]
-    I --> J["CronJob GET /v1/dequeueresponse"]
+    H -->|Accepted| I["JDA processes request and stores response in its own SQS queue"]
+    H -->|Submission fails| AB["Propagate failure"]
+    I --> AH["JDA response queue<br/>See CronJob flow"]
+
+    classDef decision fill:#FFFFFF,stroke:#1F2937,stroke-width:2px
+    classDef action fill:#DBEAFE,stroke:#3B82F6,stroke-width:2px
+    classDef async fill:#FEF3C7,stroke:#F59E0B,stroke-width:2px
+    classDef stop fill:#F3F4F6,stroke:#6B7280,stroke-width:2px
+
+    class B,F decision
+    class E,G action
+    class H,I,AH async
+    class C,AB stop
+```
+
+## 2. CronJob response-processing flow
+
+This scheduled flow processes responses from both initial asynchronous submissions and synchronous re-analysis fallbacks.
+
+```mermaid
+flowchart TD
+    AC["Scheduled Kubernetes CronJob"] --> AD["POST CSIP /queue/case-note-annotations"]
+    AD --> J["CSIP GET JDA /v1/dequeueresponse"]
+    AH["JDA response queue"] -.->|Available for dequeue| J
     J --> K{"Response received?"}
-    K -->|No, 404| C
-    K -->|Yes| L["Persist all case-note items"]
+    K -->|No, 404| C["End job"]
+    K -->|Dequeue error after retries| AF["Propagate error; job fails"]
+    K -->|Yes| L["Persist analysis<br/>(case-note references and annotations)"]
+    L -->|Persistence error| AN["Leave response unacknowledged<br/>and propagate error"]
+    AN --> AF
+    AN -.->|Available for later retry| AH
     L --> M{"All items persisted?"}
-    M -->|No| N["Leave response unacknowledged"]
-    N --> J
-    M -->|Yes| O["POST /v1/dequeueresponse receipt ID"]
+    M -->|No, time limit reached| N["Leave response unacknowledged"]
+    N --> C
+    N -.->|Available for later retry| AH
+    M -->|Yes| O["CSIP POST JDA /v1/dequeueresponse<br/>with receipt ID"]
     O --> P{"Acknowledgement succeeds?"}
-    P -->|No| N
+    P -->|No| AG["Log failure; response remains unacknowledged"]
+    AG -.->|Available for later retry| AH
+    AG --> AE
     P -->|Yes| Q["JDA removes processed response"]
-    Q --> C
+    Q --> AE{"Processing time<br/>remaining?"}
+    AE -->|Yes| J
+    AE -->|No| C
 
-    D -->|Case-note created or updated| R{"Investigation already<br/>has stored analysis?"}
-    R -->|No| E
-    R -->|Yes| S["Fetch updated case note"]
-    S --> T{"Case note found?"}
-    T -->|No| C
-    T -->|Yes| U{"Feature and prison eligible?"}
-    U -->|No| C
-    U -->|Yes| V["POST /v1/submitrequest"]
-    V --> W{"JDA response received?"}
-    W -->|No| C
-    W -->|Yes| X["Replace stored analysis and annotations"]
-    X --> C
+    classDef decision fill:#FFFFFF,stroke:#1F2937,stroke-width:2px
+    classDef async fill:#FEF3C7,stroke:#F59E0B,stroke-width:2px
+    classDef stop fill:#F3F4F6,stroke:#6B7280,stroke-width:2px
 
-    D -->|Case-note deleted| Y["Find eligible pending investigations"]
-    Y --> Z["Remove analysis and annotations for deleted note"]
-    Z --> C
+    class K,M,P,AE decision
+    class AC,AD,AH,J,L,N,O,AG,Q,AN async
+    class C,AF stop
+```
+
+Items are persisted in separate transactions. If the time limit is reached between items, the job stops without acknowledging the response. A persistence error also leaves it unacknowledged, but propagates and fails the job. Previously committed items remain stored and are safely reprocessed if the response is retrieved again.
+
+## 3. New and updated case-note flow
+
+Each eligible pending investigation is handled separately.
+
+```mermaid
+flowchart TD
+    A["Case-note created or updated event"] --> B["Find eligible pending investigations"]
+    B --> C{"Eligible investigation?"}
+    C -->|No| D["End process"]
+    C -->|Yes, for each investigation| E{"Investigation has<br/>stored analysis?"}
+    E -->|No| F["Fetch case note for prison"]
+    F --> G{"Case note found?"}
+    G -->|No| D
+    G -->|Yes| H["Start initial analysis flow"]
+    E -->|Yes| I["Fetch case note"]
+    I --> J{"Case note found?"}
+    J -->|No| D
+    J -->|Yes| K{"Feature and prison eligible?"}
+    K -->|No| D
+    K -->|Yes| L["POST /v1/submitrequest"]
+    L --> M{"Synchronous result?"}
+    M -->|Success| N["Replace stored analysis and annotations"]
+    N --> D
+    M -->|Retryable gateway failure| O["POST /v1/queuerequest<br/>with same request"]
+    O -->|Accepted| P["JDA processes request and stores response in its own SQS queue<br/>See CronJob flow"]
+    O -->|Submission fails| Q["Propagate failure"]
+    M -->|Other failure| Q
 
     classDef decision fill:#FFFFFF,stroke:#1F2937,stroke-width:2px
     classDef action fill:#DBEAFE,stroke:#3B82F6,stroke-width:2px
@@ -212,9 +265,29 @@ flowchart TD
     classDef sync fill:#DCFCE7,stroke:#22C55E,stroke-width:2px
     classDef stop fill:#F3F4F6,stroke:#6B7280,stroke-width:2px
 
-    class B,D,F,K,M,P,R,T,U,W decision
-    class E,G,H,I,J,L,O,X,Y,Z action
-    class H,I,J,L,N async
-    class V,W,X sync
-    class C,N,Q stop
+    class C,E,G,J,K,M decision
+    class B,F,H,I action
+    class O,P async
+    class L,N sync
+    class D,Q stop
+```
+
+## 4. Deleted case-note flow
+
+```mermaid
+flowchart TD
+    A["Case-note deleted event"] --> B["Find eligible pending investigations"]
+    B --> C{"Eligible investigations<br/>with stored analysis for note?"}
+    C -->|No| D["End process"]
+    C -->|Yes| E["Remove analysis and annotations<br/>for deleted note and investigations"]
+    E --> D
+    E -->|Deletion fails| F["Propagate failure"]
+
+    classDef decision fill:#FFFFFF,stroke:#1F2937,stroke-width:2px
+    classDef action fill:#DBEAFE,stroke:#3B82F6,stroke-width:2px
+    classDef stop fill:#F3F4F6,stroke:#6B7280,stroke-width:2px
+
+    class C decision
+    class B,E action
+    class D,F stop
 ```
