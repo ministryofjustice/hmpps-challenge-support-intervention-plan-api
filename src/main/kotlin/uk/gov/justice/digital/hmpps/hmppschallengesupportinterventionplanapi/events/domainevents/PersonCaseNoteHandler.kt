@@ -38,14 +38,13 @@ class PersonCaseNoteHandler(
     }
 
     log.info("Resolved prisoner number {} for case note {}", prisonerNumber, caseNoteId)
-    val resolution = personCaseNoteInvestigationService.resolveInvestigations(prisonerNumber)
+    val resolution = personCaseNoteInvestigationService.findPendingInvestigations(prisonerNumber)
 
     log.info(
-      "Routing person case note event: eventType={}, caseNoteId={}, discoveredInvestigationIds={}, evaluations={}",
+      "Routing person case note event: eventType={}, caseNoteId={}, eligibleInvestigationIds={}",
       event.eventType,
       caseNoteId,
-      resolution.discoveredInvestigationIds,
-      resolution.evaluations,
+      resolution.eligibleInvestigationIds,
     )
 
     when (event.eventType) {
@@ -67,24 +66,6 @@ class PersonCaseNoteHandler(
     resolution: PersonCaseNoteInvestigationResolution,
   ) {
     log.info(
-      "Found {} distinct investigations for prisoner number {}: {}",
-      resolution.discoveredInvestigationIds.size,
-      prisonerNumber,
-      resolution.discoveredInvestigationIds,
-    )
-    log.debug(
-      "Evaluated investigation statuses for prisoner number {}: {}",
-      prisonerNumber,
-      resolution.evaluations.associate { it.investigationId to (it.status ?: it.reason) },
-    )
-    if (resolution.ignoredInvestigations.isNotEmpty()) {
-      log.info(
-        "Ignored investigations for prisoner number {}: {}",
-        prisonerNumber,
-        resolution.ignoredInvestigations,
-      )
-    }
-    log.info(
       "Eligible investigations for future JDA processing for prisoner number {}: {}",
       prisonerNumber,
       resolution.eligibleInvestigationIds,
@@ -98,6 +79,10 @@ class PersonCaseNoteHandler(
       )
     }
 
+    val caseNoteForInitialAnalysis by lazy {
+      caseNotesService.getCaseNote(prisonerNumber, caseNoteId)
+    }
+
     for (investigationId in resolution.eligibleInvestigationIds) {
       if (!caseNoteAnalysedRepository.existsByInvestigationId(investigationId)) {
         log.warn(
@@ -107,8 +92,7 @@ class PersonCaseNoteHandler(
           prisonerNumber,
         )
 
-        val caseNote = caseNotesService.getCaseNote(prisonerNumber, caseNoteId)
-          ?: continue
+        val caseNote = caseNoteForInitialAnalysis ?: continue
         jdaService.submitCaseNotesForAnalysis(
           offenderIdentifier = prisonerNumber,
           prisonCode = caseNote.locationId,

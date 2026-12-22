@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.history.RevisionRepository
 import org.springframework.stereotype.Repository
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.domain.CsipRecord.Companion.PRISON_NUMBER
+import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.enumeration.ReferenceDataType
 import uk.gov.justice.digital.hmpps.hmppschallengesupportinterventionplanapi.exception.NotFoundException
 import java.time.ZonedDateTime
 import java.util.UUID
@@ -27,6 +28,21 @@ interface CsipRecordRepository :
   fun countByPrisonNumber(prisonNumber: String): Int
 
   fun findByPrisonNumber(prisonNumber: String): List<CsipRecord>
+
+  @Query(
+    """
+      select csip from CsipRecord csip
+      join csip.status status
+      where csip.prisonNumber = :prisonNumber
+        and status.key.domain = :domain
+        and status.key.code = :statusCode
+    """,
+  )
+  fun findByPrisonNumberAndStatus(
+    prisonNumber: String,
+    domain: ReferenceDataType,
+    statusCode: String,
+  ): List<CsipRecord>
 
   fun findByPrisonNumberAndIdIn(prisonNumber: String, ids: Set<UUID>): List<CsipRecord>
 

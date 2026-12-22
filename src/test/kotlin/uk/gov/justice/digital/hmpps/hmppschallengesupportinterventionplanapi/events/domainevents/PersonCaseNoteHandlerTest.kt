@@ -51,8 +51,8 @@ class PersonCaseNoteHandlerTest {
   init {
     whenever(caseNoteAnalysedRepository.existsByInvestigationId(any())).thenReturn(true)
     whenever(caseNotesService.getCaseNote(any(), any())).thenReturn(testCaseNote())
-    whenever(personCaseNoteInvestigationService.resolveInvestigations(any())).thenReturn(
-      PersonCaseNoteInvestigationResolution("", emptyList(), emptyList()),
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations(any())).thenReturn(
+      PersonCaseNoteInvestigationResolution(emptyList()),
     )
   }
 
@@ -60,18 +60,16 @@ class PersonCaseNoteHandlerTest {
   fun `deleted event deletes stored analysis and annotations for the case note`() {
     val caseNoteId = UUID.fromString("11111111-1111-1111-1111-111111111111")
     val pendingInvestigationId = UUID.randomUUID()
-    whenever(personCaseNoteInvestigationService.resolveInvestigations("A1234BC")).thenReturn(
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations("A1234BC")).thenReturn(
       PersonCaseNoteInvestigationResolution(
-        "A1234BC",
         listOf(pendingInvestigationId),
-        listOf(InvestigationEvaluation(pendingInvestigationId, "INVESTIGATION_PENDING", true)),
       ),
     )
     whenever(caseNoteAnnotationsService.deleteCaseNote(caseNoteId, setOf(pendingInvestigationId))).thenReturn(true)
 
     handler.handle(caseNoteEvent(DomainEventsListener.PERSON_CASE_NOTE_DELETED, prisonNumber = "A1234BC"))
 
-    verify(personCaseNoteInvestigationService).resolveInvestigations("A1234BC")
+    verify(personCaseNoteInvestigationService).findPendingInvestigations("A1234BC")
     verify(caseNoteAnnotationsService).deleteCaseNote(caseNoteId, setOf(pendingInvestigationId))
     verify(telemetryClient).trackEvent(
       "CaseNoteDeletedFollowingDeletionEvent",
@@ -89,18 +87,16 @@ class PersonCaseNoteHandlerTest {
   fun `deleted event tracks not found when pending investigations have no stored case note`() {
     val caseNoteId = UUID.fromString("11111111-1111-1111-1111-111111111111")
     val pendingInvestigationId = UUID.randomUUID()
-    whenever(personCaseNoteInvestigationService.resolveInvestigations("A1234BC")).thenReturn(
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations("A1234BC")).thenReturn(
       PersonCaseNoteInvestigationResolution(
-        "A1234BC",
         listOf(pendingInvestigationId),
-        listOf(InvestigationEvaluation(pendingInvestigationId, "INVESTIGATION_PENDING", true)),
       ),
     )
     whenever(caseNoteAnnotationsService.deleteCaseNote(caseNoteId, setOf(pendingInvestigationId))).thenReturn(false)
 
     handler.handle(caseNoteEvent(DomainEventsListener.PERSON_CASE_NOTE_DELETED, prisonNumber = "A1234BC"))
 
-    verify(personCaseNoteInvestigationService).resolveInvestigations("A1234BC")
+    verify(personCaseNoteInvestigationService).findPendingInvestigations("A1234BC")
     verify(caseNoteAnnotationsService).deleteCaseNote(caseNoteId, setOf(pendingInvestigationId))
     verify(telemetryClient).trackEvent(
       "CaseNoteDeletedNotFound",
@@ -119,21 +115,16 @@ class PersonCaseNoteHandlerTest {
     val caseNoteId = UUID.fromString("11111111-1111-1111-1111-111111111111")
     val pendingInvestigationIdOne = UUID.randomUUID()
     val pendingInvestigationIdTwo = UUID.randomUUID()
-    whenever(personCaseNoteInvestigationService.resolveInvestigations("A1234BC")).thenReturn(
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations("A1234BC")).thenReturn(
       PersonCaseNoteInvestigationResolution(
-        "A1234BC",
         listOf(pendingInvestigationIdOne, pendingInvestigationIdTwo),
-        listOf(
-          InvestigationEvaluation(pendingInvestigationIdOne, "INVESTIGATION_PENDING", true),
-          InvestigationEvaluation(pendingInvestigationIdTwo, "INVESTIGATION_PENDING", true),
-        ),
       ),
     )
     whenever(caseNoteAnnotationsService.deleteCaseNote(caseNoteId, setOf(pendingInvestigationIdOne, pendingInvestigationIdTwo))).thenReturn(true)
 
     handler.handle(caseNoteEvent(DomainEventsListener.PERSON_CASE_NOTE_DELETED, prisonNumber = "A1234BC"))
 
-    verify(personCaseNoteInvestigationService).resolveInvestigations("A1234BC")
+    verify(personCaseNoteInvestigationService).findPendingInvestigations("A1234BC")
     verify(caseNoteAnnotationsService).deleteCaseNote(caseNoteId, setOf(pendingInvestigationIdOne, pendingInvestigationIdTwo))
     verify(telemetryClient).trackEvent(
       "CaseNoteDeletedFollowingDeletionEvent",
@@ -151,22 +142,16 @@ class PersonCaseNoteHandlerTest {
   fun `deleted event only deletes case notes for pending investigations belonging to the prisoner`() {
     val caseNoteId = UUID.fromString("11111111-1111-1111-1111-111111111111")
     val pendingInvestigationId = UUID.randomUUID()
-    val nonPendingInvestigationId = UUID.randomUUID()
-    whenever(personCaseNoteInvestigationService.resolveInvestigations("A1234BC")).thenReturn(
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations("A1234BC")).thenReturn(
       PersonCaseNoteInvestigationResolution(
-        "A1234BC",
-        listOf(pendingInvestigationId, nonPendingInvestigationId),
-        listOf(
-          InvestigationEvaluation(pendingInvestigationId, "INVESTIGATION_PENDING", true),
-          InvestigationEvaluation(nonPendingInvestigationId, "INVESTIGATION_COMPLETE", false, "status is not INVESTIGATION_PENDING"),
-        ),
+        listOf(pendingInvestigationId),
       ),
     )
     whenever(caseNoteAnnotationsService.deleteCaseNote(caseNoteId, setOf(pendingInvestigationId))).thenReturn(true)
 
     handler.handle(caseNoteEvent(DomainEventsListener.PERSON_CASE_NOTE_DELETED, prisonNumber = "A1234BC"))
 
-    verify(personCaseNoteInvestigationService).resolveInvestigations("A1234BC")
+    verify(personCaseNoteInvestigationService).findPendingInvestigations("A1234BC")
     verify(caseNoteAnnotationsService).deleteCaseNote(caseNoteId, setOf(pendingInvestigationId))
     verify(telemetryClient).trackEvent(
       "CaseNoteDeletedFollowingDeletionEvent",
@@ -184,11 +169,9 @@ class PersonCaseNoteHandlerTest {
   fun `deleted event tracks failure and propagates deletion exception`() {
     val caseNoteId = UUID.fromString("11111111-1111-1111-1111-111111111111")
     val pendingInvestigationId = UUID.randomUUID()
-    whenever(personCaseNoteInvestigationService.resolveInvestigations("A1234BC")).thenReturn(
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations("A1234BC")).thenReturn(
       PersonCaseNoteInvestigationResolution(
-        "A1234BC",
         listOf(pendingInvestigationId),
-        listOf(InvestigationEvaluation(pendingInvestigationId, "INVESTIGATION_PENDING", true)),
       ),
     )
     whenever(caseNoteAnnotationsService.deleteCaseNote(caseNoteId, setOf(pendingInvestigationId))).thenThrow(RuntimeException("delete failed"))
@@ -197,7 +180,7 @@ class PersonCaseNoteHandlerTest {
       handler.handle(caseNoteEvent(DomainEventsListener.PERSON_CASE_NOTE_DELETED, prisonNumber = "A1234BC"))
     }
 
-    verify(personCaseNoteInvestigationService).resolveInvestigations("A1234BC")
+    verify(personCaseNoteInvestigationService).findPendingInvestigations("A1234BC")
     verify(telemetryClient).trackEvent(
       "CaseNoteDeletedFailed",
       mapOf(
@@ -214,12 +197,12 @@ class PersonCaseNoteHandlerTest {
   @Test
   fun `created event with valid prisoner number resolves investigations and logs receipt`(output: CapturedOutput) {
     val prisonerNumber = "A1234BC"
-    whenever(personCaseNoteInvestigationService.resolveInvestigations(prisonerNumber))
-      .thenReturn(PersonCaseNoteInvestigationResolution(prisonerNumber, emptyList(), emptyList()))
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations(prisonerNumber))
+      .thenReturn(PersonCaseNoteInvestigationResolution(emptyList()))
 
     handler.handle(caseNoteEvent(DomainEventsListener.PERSON_CASE_NOTE_CREATED, prisonNumber = prisonerNumber))
 
-    verify(personCaseNoteInvestigationService, times(1)).resolveInvestigations(prisonerNumber)
+    verify(personCaseNoteInvestigationService, times(1)).findPendingInvestigations(prisonerNumber)
     verify(jdaService, never()).submitCaseNotesForReAnalysis(any(), any(), any())
     assertThat(output.out).contains("Received person.case-note.created event")
     assertThat(output.out).contains("Resolved prisoner number A1234BC")
@@ -231,12 +214,12 @@ class PersonCaseNoteHandlerTest {
   @Test
   fun `updated event with valid prisoner number resolves investigations and logs receipt`(output: CapturedOutput) {
     val prisonerNumber = "A1234BC"
-    whenever(personCaseNoteInvestigationService.resolveInvestigations(prisonerNumber))
-      .thenReturn(PersonCaseNoteInvestigationResolution(prisonerNumber, emptyList(), emptyList()))
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations(prisonerNumber))
+      .thenReturn(PersonCaseNoteInvestigationResolution(emptyList()))
 
     handler.handle(caseNoteEvent(DomainEventsListener.PERSON_CASE_NOTE_UPDATED, prisonNumber = prisonerNumber))
 
-    verify(personCaseNoteInvestigationService, times(1)).resolveInvestigations(prisonerNumber)
+    verify(personCaseNoteInvestigationService, times(1)).findPendingInvestigations(prisonerNumber)
     verify(jdaService, never()).submitCaseNotesForReAnalysis(any(), any(), any())
     assertThat(output.out).contains("Received person.case-note.updated event")
     assertThat(output.out).contains("Resolved prisoner number A1234BC")
@@ -251,15 +234,10 @@ class PersonCaseNoteHandlerTest {
     val caseNoteId = UUID.fromString("11111111-1111-1111-1111-111111111111")
     val investigationId1 = UUID.randomUUID()
     val investigationId2 = UUID.randomUUID()
-    whenever(personCaseNoteInvestigationService.resolveInvestigations(prisonerNumber))
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations(prisonerNumber))
       .thenReturn(
         PersonCaseNoteInvestigationResolution(
-          prisonerNumber,
           listOf(investigationId1, investigationId2),
-          listOf(
-            InvestigationEvaluation(investigationId1, "INVESTIGATION_PENDING", true),
-            InvestigationEvaluation(investigationId2, "INVESTIGATION_PENDING", true),
-          ),
         ),
       )
 
@@ -267,6 +245,7 @@ class PersonCaseNoteHandlerTest {
 
     verify(jdaService, times(1)).submitCaseNotesForReAnalysis(prisonerNumber, investigationId1, caseNoteId)
     verify(jdaService, times(1)).submitCaseNotesForReAnalysis(prisonerNumber, investigationId2, caseNoteId)
+    verify(caseNotesService, never()).getCaseNote(any(), any())
   }
 
   @Test
@@ -275,12 +254,10 @@ class PersonCaseNoteHandlerTest {
     val caseNoteId = UUID.fromString("11111111-1111-1111-1111-111111111111")
     val investigationId = UUID.randomUUID()
     val response = testJdaRequestResponse(investigationId, caseNoteId)
-    whenever(personCaseNoteInvestigationService.resolveInvestigations(prisonerNumber))
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations(prisonerNumber))
       .thenReturn(
         PersonCaseNoteInvestigationResolution(
-          prisonerNumber,
           listOf(investigationId),
-          listOf(InvestigationEvaluation(investigationId, "INVESTIGATION_PENDING", true)),
         ),
       )
     whenever(jdaService.submitCaseNotesForReAnalysis(prisonerNumber, investigationId, caseNoteId)).thenReturn(response)
@@ -299,12 +276,10 @@ class PersonCaseNoteHandlerTest {
     val prisonerNumber = "A1234BC"
     val caseNoteId = UUID.fromString("11111111-1111-1111-1111-111111111111")
     val investigationId = UUID.randomUUID()
-    whenever(personCaseNoteInvestigationService.resolveInvestigations(prisonerNumber))
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations(prisonerNumber))
       .thenReturn(
         PersonCaseNoteInvestigationResolution(
-          prisonerNumber,
           listOf(investigationId),
-          listOf(InvestigationEvaluation(investigationId, "INVESTIGATION_PENDING", true)),
         ),
       )
     whenever(jdaService.submitCaseNotesForReAnalysis(prisonerNumber, investigationId, caseNoteId)).thenReturn(null)
@@ -318,13 +293,10 @@ class PersonCaseNoteHandlerTest {
   @Test
   fun `domain event does not trigger JDA processing when no PENDING investigations`() {
     val prisonerNumber = "A1234BC"
-    val investigationId = UUID.randomUUID()
-    whenever(personCaseNoteInvestigationService.resolveInvestigations(prisonerNumber))
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations(prisonerNumber))
       .thenReturn(
         PersonCaseNoteInvestigationResolution(
-          prisonerNumber,
-          listOf(investigationId),
-          listOf(InvestigationEvaluation(investigationId, "INVESTIGATION_COMPLETE", false, "status is not INVESTIGATION_PENDING")),
+          emptyList(),
         ),
       )
 
@@ -339,12 +311,10 @@ class PersonCaseNoteHandlerTest {
     val prisonerNumber = "A1234BC"
     val caseNoteId = UUID.fromString("11111111-1111-1111-1111-111111111111")
     val investigationId = UUID.randomUUID()
-    whenever(personCaseNoteInvestigationService.resolveInvestigations(prisonerNumber))
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations(prisonerNumber))
       .thenReturn(
         PersonCaseNoteInvestigationResolution(
-          prisonerNumber,
           listOf(investigationId),
-          listOf(InvestigationEvaluation(investigationId, "INVESTIGATION_PENDING", true)),
         ),
       )
     whenever(caseNoteAnalysedRepository.existsByInvestigationId(investigationId)).thenReturn(true)
@@ -361,12 +331,10 @@ class PersonCaseNoteHandlerTest {
     val prisonerNumber = "A1234BC"
     val caseNoteId = UUID.fromString("11111111-1111-1111-1111-111111111111")
     val investigationId = UUID.randomUUID()
-    whenever(personCaseNoteInvestigationService.resolveInvestigations(prisonerNumber))
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations(prisonerNumber))
       .thenReturn(
         PersonCaseNoteInvestigationResolution(
-          prisonerNumber,
           listOf(investigationId),
-          listOf(InvestigationEvaluation(investigationId, "INVESTIGATION_PENDING", true)),
         ),
       )
     whenever(caseNoteAnalysedRepository.existsByInvestigationId(investigationId)).thenReturn(false)
@@ -379,10 +347,45 @@ class PersonCaseNoteHandlerTest {
   }
 
   @Test
+  fun `initial analysis reuses the event case note across investigations`() {
+    val prisonerNumber = "A1234BC"
+    val caseNoteId = UUID.fromString("11111111-1111-1111-1111-111111111111")
+    val investigationIds = listOf(UUID.randomUUID(), UUID.randomUUID())
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations(prisonerNumber))
+      .thenReturn(PersonCaseNoteInvestigationResolution(investigationIds))
+    investigationIds.forEach { whenever(caseNoteAnalysedRepository.existsByInvestigationId(it)).thenReturn(false) }
+
+    handler.handle(caseNoteEvent(DomainEventsListener.PERSON_CASE_NOTE_CREATED, prisonNumber = prisonerNumber))
+
+    verify(caseNotesService, times(1)).getCaseNote(prisonerNumber, caseNoteId)
+    investigationIds.forEach { verify(jdaService).submitCaseNotesForAnalysis(prisonerNumber, "MDI", it.toString()) }
+  }
+
+  @Test
+  fun `missing event case note is fetched once and does not prevent other re-analysis`() {
+    val prisonerNumber = "A1234BC"
+    val caseNoteId = UUID.fromString("11111111-1111-1111-1111-111111111111")
+    val first = UUID.randomUUID()
+    val second = UUID.randomUUID()
+    val analysed = UUID.randomUUID()
+    whenever(personCaseNoteInvestigationService.findPendingInvestigations(prisonerNumber))
+      .thenReturn(PersonCaseNoteInvestigationResolution(listOf(first, second, analysed)))
+    whenever(caseNoteAnalysedRepository.existsByInvestigationId(first)).thenReturn(false)
+    whenever(caseNoteAnalysedRepository.existsByInvestigationId(second)).thenReturn(false)
+    whenever(caseNotesService.getCaseNote(prisonerNumber, caseNoteId)).thenReturn(null)
+
+    handler.handle(caseNoteEvent(DomainEventsListener.PERSON_CASE_NOTE_UPDATED, prisonNumber = prisonerNumber))
+
+    verify(caseNotesService, times(1)).getCaseNote(prisonerNumber, caseNoteId)
+    verify(jdaService, never()).submitCaseNotesForAnalysis(any(), any(), any())
+    verify(jdaService).submitCaseNotesForReAnalysis(prisonerNumber, analysed, caseNoteId)
+  }
+
+  @Test
   fun `missing personReference logs warning and exits`(output: CapturedOutput) {
     handler.handle(caseNoteEvent(DomainEventsListener.PERSON_CASE_NOTE_CREATED, personReference = null))
 
-    verify(personCaseNoteInvestigationService, never()).resolveInvestigations(any())
+    verify(personCaseNoteInvestigationService, never()).findPendingInvestigations(any())
     assertThat(output.out).contains("because no NOMS prisoner number was provided in personReference")
   }
 
@@ -397,7 +400,7 @@ class PersonCaseNoteHandlerTest {
       ),
     )
 
-    verify(personCaseNoteInvestigationService, never()).resolveInvestigations(any())
+    verify(personCaseNoteInvestigationService, never()).findPendingInvestigations(any())
     assertThat(output.out).contains("because no NOMS prisoner number was provided in personReference")
   }
 
